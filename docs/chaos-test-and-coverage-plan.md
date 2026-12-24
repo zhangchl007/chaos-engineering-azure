@@ -303,6 +303,18 @@
 
 ### 4.4 既有运行记录
 
+**2026-12-24 新一轮复测（13:26 起，UTC+8）：** 本轮单独保存原生 Validate、Run 和目标恢复证据，不覆盖下方历史记录。20 项对应 21 个 Scenario（B-03 有两个变体）；21 个 `approved-targets` 均重新通过原生 Validate，并核对唯一目标。Pod 场景核对执行计划中的 `externalResource` 为指定私有 AKS；该结果仍不证明 Pod 选择器在集群内命中。
+
+从跳板机完成本轮私有 AKS 预检：两个 User 节点 Ready，原 HTTP 和两跳 API 各 2/2 Ready，独立目标与对照各 1/1 Ready。当前 K-01 和 K-02–K-05 的场景执行标签均无匹配；未给任何 Pod 打上故障标签。原 K-01 仍绑定此前未通过隔离验收的场景，不把已部署的独立 Canary 当作该场景已切换。N-07 的 VMSS/zone 校验也不证明剩余容量、真实工作负载放置或恢复已满足。
+
+本轮通过同一 Workspace 的原生 Execute 串行运行。B-01/B-02、H-01/H-02、M-01/M-02 均独立观察到管理面状态变化并确认恢复。R-01/R-02 的原生 Run / Action 均成功，Resource Health 恢复；分钟级遥测不能确认短窗口内指定节点重启，故判 **Inconclusive**。P-01 原生 Run / Action 报服务内部错误，随后真实 PostgreSQL 依次经过 `FailingOver` 和 `RecreatingStandby`，已恢复 `Ready / Healthy / Available`；本次原生执行仍为 **Failed**，未重复 Execute。数据库恢复期间，两个 PostgreSQL 场景的 Validate 会报目标状态错误，不能用批次开始时通过的校验替代实时前置检查。
+
+数据库恢复后 P-01/P-02 都再次通过 Validate。随后，B-03 的 topic、subscription 变体各执行一次，各独立观察到 `Active → Disabled → Active`，原 namespace 的实体保持 `Active`；V-03/V-04 各执行一次，均确认原生 Action 成功、RocketMQ NameServer/Broker 监听和 Resource Health 恢复。未做消息投递、事务完整性或压力精确幅度验收。
+
+本轮实跑 **12 项、13 个 Scenario**：12 个原生成功、1 个失败。按独立验收层级计，9 项通过管理面或基础健康验收，2 项 Inconclusive，1 项 Failed。仅 Validate、未注入的 8 项为 P-02（强制切换的数据风险与恢复许可未单独确认）、V-09（Broker 重启的间接消费者及数据恢复未核实）、N-07（单节点剩余容量和恢复条件未核实）、K-01–K-05（现有目标配置未通过独立工作负载隔离闸门）。
+
+可复现命令与私有证据要求见[验证模块说明](../modules/chaos-validation/README.md#workspace-回归测试20-项--21-个-scenario)。
+
 以下是 2026-11-23 已核对的运行历史；管理面影响及业务验收依据[原生测试报告](./chaos-studio-native-test-report.md)：
 
 | 项目 | 实际情况 |

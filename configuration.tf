@@ -59,6 +59,13 @@ variable "components" {
   default = {}
 }
 
+variable "enable_servicebus_b03_fixture" {
+  description = "Create an isolated topic and subscription in the test Service Bus namespace for B-03 without running a fault."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "azure_cache_eligibility_confirmed" {
   description = "Confirmed current tenant eligibility for new Azure Cache for Redis; never inferred from Managed Redis or used to bypass Azure policy."
   type        = bool

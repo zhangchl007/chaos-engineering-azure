@@ -1,0 +1,82 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: chaos-http-continuous-
+  namespace: chaos-targets
+spec:
+  activeDeadlineSeconds: 360
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: chaos-http-continuous
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.azure.com/mode: user
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      tolerations:
+        - key: kubernetes.azure.com/scalesetpriority
+          operator: Equal
+          value: spot
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: probe
+          image: docker.io/library/python@sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391
+          command:
+            - python
+            - -c
+            - |
+              import json, math, time, urllib.error, urllib.request
+
+              endpoint = "http://chaos-http.chaos-targets.svc.cluster.local/"
+              epoch = int(time.time())
+              deadline = time.monotonic() + 270
+              bins = {}
+              streak = longest = 0
+              while time.monotonic() < deadline:
+                  started = time.monotonic()
+                  bucket = bins.setdefault((int(time.time()) - epoch) // 10, [0, 0, []])
+                  bucket[0] += 1
+                  try:
+                      with urllib.request.urlopen(endpoint, timeout=0.8) as response:
+                          ok = response.status == 200 and b"nginx" in response.read(4096).lower()
+                  except (OSError, urllib.error.URLError):
+                      ok = False
+                  if ok:
+                      bucket[1] += 1
+                      bucket[2].append(round((time.monotonic() - started) * 1000))
+                      streak = 0
+                  else:
+                      streak += 1
+                      longest = max(longest, streak)
+                  time.sleep(max(0, 1 - (time.monotonic() - started)))
+              windows = []
+              for offset, (attempts, successes, latencies) in sorted(bins.items()):
+                  ordered = sorted(latencies)
+                  p95 = ordered[math.ceil(len(ordered) * 0.95) - 1] if ordered else None
+                  windows.append([epoch + offset * 10, attempts, successes, p95])
+              summary = {"windowSeconds": 10, "longestFailureStreak": longest, "windows": windows}
+              with open("/dev/termination-log", "w", encoding="utf-8") as report:
+                  json.dump(summary, report, separators=(",", ":"))
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 15m
+              memory: 24Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi

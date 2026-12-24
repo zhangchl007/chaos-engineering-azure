@@ -1,6 +1,6 @@
 # Azure 韧性测试场景清单（客户参考）
 
-**核对日期：2026-11-23。** 本文涵盖当前设计的全部 **70 个场景**，按服务分类，明确哪些可以使用 Chaos Studio，哪些需要其他方式完成。
+**最近复核：2026-12-24。** 本文涵盖当前设计的全部 **70 个场景**，按服务分类，明确哪些可以使用 Chaos Studio，哪些需要其他方式完成。
 
 **依据说明：** 产品能力以各组附带的 **Microsoft Learn 官方链接**和区域动作目录为依据；“部分支持／待核验”是本项目的归类。实际配置见[第四节实时复核](#workspace-configuration-audit)，业务结果另见测试报告，三者不能混为一谈。
 
@@ -50,7 +50,7 @@
 | K-05 | Pod 网络丢包 | **支持（预览）** | 需足够流量证明真实丢包；结束后仍须检查连通性和网络残留。 |
 | K-06 | Pod 内存持续增长，模拟内存泄漏 | **非原生** | 当前扩展仅确认固定内存压力；渐进泄漏需专用测试进程或应用配合。 |
 
-**当前环境：** 扩展已有安装记录，但私有集群的观察连接、实际目标和恢复条件尚待确认，以上场景未完成实际故障验证。
+**当前环境：** 扩展已有安装记录，但 2026-12-24 查询时私有 AKS 为 `Stopped`。无可验证的运行中 Pod 目标；恢复集群后仍须从获准的私网操作端核对扩展、workload 和恢复条件。
 
 <a id="service-node"></a>
 ### 3. AKS 节点与服务网格：8 项
@@ -154,7 +154,7 @@
 | --- | --- | --- | --- |
 | B-01 | 队列禁止发送，验证生产者失败或持久排队 | **支持** | 已执行单队列状态变更，状态恢复已确认；消息及业务完整性尚未验证。 |
 | B-02 | 队列禁止接收，验证消息积压和恢复消费 | **支持** | 已执行单队列状态变更；积压、重复消费及死信仍需验证。 |
-| B-03 | 禁用主题或订阅，验证发布订阅影响 | **支持** | 官方有对应动作，主题和订阅分开测；当前目标待选，结束后需显式恢复原状态。 |
+| B-03 | 禁用主题或订阅，验证发布订阅影响 | **支持** | 主题和订阅分开测，已限定专用实体；原生验证要求 namespace 层写权限，结束后需显式恢复原状态。 |
 | B-04 | 业务已处理但消息确认失败，或处理超过锁续期预算 | **非原生** | 需消费者时序控制，核对重投、死信及重复业务操作；普通禁收不能替代。 |
 | B-05 | 跨区域数据复制切换，验证消息保留和恢复 | **非原生** | 使用 Service Bus 自身 Geo-Replication；只复制元数据的 Geo-DR 不等价。 |
 
@@ -246,11 +246,13 @@
 
 <a id="workspace-configuration-audit"></a>
 
-**结论：70 项中，12 项已建立独立 Scenario 和 `approved-targets` 配置，共绑定 7 个不同的 Azure 资源；58 项未建立独立配置。** 这是现有非生产 Workspace 的实时 ARM 核对结果，不是本次重新运行故障的结果。Workspace 里的 target 是 Configuration 中的资源筛选，不需要 classic Target/Capability，也不需要另建一套 Portal 配置。另有 25 个推荐场景未绑定 Configuration，不计为已建立。
+**2026-12-24 结论：20 项已建立（21 个自定义 Scenario）。** 原 12 项的目标和排除条件已复核；新增 B-03 的两个变体、V-03/V-04 和 K-01–K-05，绑定 9 个不同 Azure 资源。B-03 两个变体通过独立 namespace 的原生校验和管理面状态验收。Workspace 另有 25 个推荐场景，不计为已建立用例。
 
-### 4.1 已建立：12 项
+**优先补齐的候选：** K-01 运行发现两个原副本都被替换；先查清目标解析或验证独立测试工作负载的隔离，再运行 K-02–K-05。N-07 仍须单独核对剩余容量和恢复路径。Workspace 的 target 是 Configuration 的资源筛选；一份 `approved-targets` 供 API 和 Portal 共用。
 
-以下各项已核对云端 `approved-targets` 的单 Action、参数、目标 ID、筛选与排除，均与原 Terraform 私有输入一致。Portal 进入现有 Workspace → **Scenarios** 后，选择下表 Scenario 和原 `approved-targets`。
+### 4.1 已建立：20 项
+
+下表的 Action、参数、目标和排除条件已于 2026-12-24 重新核对。Portal 进入现有 Workspace → **Scenarios** 后，选择下表 Scenario 和原 `approved-targets`；已建立不代表可以立即运行，仍须验证实时目标和恢复条件。
 
 | 编号 | Scenario | 实际绑定目标（脱敏） | 执行状态 |
 | --- | --- | --- | --- |
@@ -260,25 +262,30 @@
 | P-02 | `p02-postgresql-forced-failover` | 同一台 PostgreSQL Flexible Server | 未执行；强制切换与数据恢复需另行授权 |
 | R-01 | `r01-legacy-redis-primary-reboot` | 同一个旧版 Azure Cache for Redis，主节点 | 历史已执行；节点实际影响证据不足 |
 | R-02 | `r02-legacy-redis-secondary-reboot` | 同一个旧版 Azure Cache for Redis，副本 | 历史已执行；节点实际影响证据不足 |
-| B-01 | `b01-servicebus-send-disabled` | 同一个 Service Bus namespace 内的单一既有队列 | 历史已执行 |
-| B-02 | `b02-servicebus-receive-disabled` | 同一个 Service Bus namespace 内的单一既有队列 | 历史已执行 |
-| H-01 | `h01-eventhub-send-disabled` | 同一个 Event Hubs namespace 内的单一既有事件中心 | 历史已执行 |
-| H-02 | `h02-eventhub-disabled` | 同一个 Event Hubs namespace 内的单一既有事件中心 | 历史已执行 |
+| B-01 | `b01-servicebus-send-disabled` | 同一个 Service Bus namespace 内的单一既有队列 | 12-24 重跑，管理面 Passed |
+| B-02 | `b02-servicebus-receive-disabled` | 同一个 Service Bus namespace 内的单一既有队列 | 12-24 重跑，管理面 Passed |
+| B-03 | `b03-servicebus-topic-disabled` / `b03-servicebus-subscription-disabled` | 独立 Service Bus 测试 namespace；各变体只选一个专用实体 | **管理面 Passed**：两项 Validate 通过，各执行一次，原生 Run / Action 均 `Succeeded`，分别实测 `Active → Disabled → Active`。原 namespace 的实体保持 `Active`；未测试消息投递。见[操作手册](./terraform-deployment-runbook.md#b03-fixture)。 |
+| H-01 | `h01-eventhub-send-disabled` | 同一个 Event Hubs namespace 内的单一既有事件中心 | 12-24 重跑，管理面 Passed |
+| H-02 | `h02-eventhub-disabled` | 同一个 Event Hubs namespace 内的单一既有事件中心 | 12-24 重跑，管理面 Passed |
+| V-03 | `v03-vm-cpu-pressure` | 经授权的单台 RocketMQ VM；`pressureLevel=10`、`PT1M` | **原生动作及健康恢复 Passed**：首次运行在代理安装准备阶段失败。确认扩展安装完成后重新 Validate 并运行，Run 和 Action 均 `Succeeded`；Broker、NameServer 与 Resource Health 恢复正常。 |
+| V-04 | `v04-vm-memory-pressure` | 同一台 RocketMQ VM；`pressureLevel=10`、`PT1M` | **原生动作及健康恢复 Passed**：在 V-03 恢复后串行测试，Run 和 Action 均 `Succeeded`；Broker、NameServer 与 Resource Health 恢复正常。 |
 | V-09 | `v09-private-vm-restart` | 单台既有测试 VM，不含恢复用 VM | 未执行；需核对 Broker、间接消费者及 guest 恢复 |
-| N-07 | `n07-single-user-node-shutdown` | 单一 User VMSS + 指定 zone，排除 System VMSS | 未执行；ARM 复核指定 zone 匹配 1 个实例（该用户池共 2 个），仍缺私网 workload、容量与恢复证据 |
+| N-07 | `n07-single-user-node-shutdown` | 单一 User VMSS + 指定 zone，排除 System VMSS | **Validate Passed，执行 Blocked**：2026-12-24 AKS 为 `Running`；User VMSS 实有 2 台，Zone 2 恰好 1 台。跳板机确认全部节点 Ready，但尚未确认关闭一半 User 池后的容量、工作负载放置与恢复。 |
+| K-01 | `k01-single-http-pod-delete` | 私有 AKS、`chaos-targets`；执行前 Kubernetes 选择器恰好匹配一个 NGINX Pod | **Failed（隔离与 HTTP 验收）**：Validate、Run 和 Action 均 `Succeeded`，但两个原副本均被替换，动作窗口内完整采样为 118/120；服务已恢复。 |
+| K-02 | `k02-api-cpu-pressure` | 同一 AKS、同一 namespace；预期选中带 K-02 专用标签的 API Pod | Validate 通过；故障未执行，见 §4.5 的隔离要求。 |
+| K-03 | `k03-api-memory-pressure` | 预期选中带 K-03 专用标签的 API Pod | Validate 通过；故障未执行，见 §4.5 的隔离要求。 |
+| K-04 | `k04-api-network-latency` | 预期选中带 K-04 专用标签的 API Pod | Validate 通过；故障未执行，见 §4.5 的隔离要求。 |
+| K-05 | `k05-api-network-loss` | 预期选中带 K-05 专用标签的 API Pod | Validate 通过；故障未执行，见 §4.5 的隔离要求。 |
 
-### 4.2 有原生动作但未建立：16 项
+### 4.2 有原生动作但未建立：8 项
 
 | 编号 | 未建立原因 | 建立前须满足 |
 | --- | --- | --- |
-| V-03、V-04 | 区域有 VM CPU／内存动作；候选测试 VM 当前没有托管身份，代理出站、资源余量和 Broker 间接影响未核实。 | 在原资源管理流程补齐获批身份和最小权限，核验代理兼容、出站、容量、低强度参数及恢复方案。 |
-| K-01–K-05 | 现有 AKS 为 private，历史上扩展已安装，但 Workspace 当前没有 Pod Scenario 或 Configuration；没有经私网认证核实的获批 workload、namespace 和标签组合。微软将 private cluster 列为未验证配置，而非明确不支持。 | 从已批准的私网操作端核验扩展和工作负载；以确切 namespace 与标签交集限定 Pod。K-02/03 另核容器工具；K-04/05 另核 Linux amd64 网络组件与残留恢复，不开放公网 API。 |
-| N-01 | 区域有 VMSS shutdown；现有 N-07 仅为单实例用途。复核中 User pool 的两个实例分属不同 zone，现有配置不能作为另一个多节点／zone 影响场景的证明。 | 明确批准的 User VMSS、zone 与实际实例清单、剩余容量和恢复，不沿用单节点授权或纳入 System 池。 |
-| N-02、N-03 | 区域有 VMSS 压力动作；尚无证据证明当前方案只影响一个指定实例，而非整个规模集。仓库现有压力配置仅支持单独 VM，不支持 VMSS 实例级筛选。 | 先验证原生实例级选取方式和代理资格、容量及恢复，再配置；不得以整池压力替代。 |
+| N-01 | User VMSS 两台实例分布于两个 zone；N-07 的单实例配置不能作为多节点或整个 zone 故障证据。缺经认证的工作负载放置和剩余容量证据。 | 核对实际实例清单、获批范围、剩余容量和恢复，不沿用单节点授权或纳入 System 池。 |
+| N-02、N-03 | 区域有 VMSS 压力动作；现查 schema 只接受 `duration`、`pressureLevel`，未证明可精确选单一实例。仓库现有压力配置仅支持单独 VM。 | 先验证原生实例级选取方式和代理资格、容量及恢复，再配置；不得以整池压力替代。 |
 | A-02 | Managed Redis 有一个现有数据库，但未确认数据独占且可完全重建，也未取得不可撤销清库授权。 | 选定隔离可重建数据库，核对清库影响、恢复证据和专项授权。 |
-| A-04 | Managed Redis 当前无异地关联数据库可解除。 | 如纳入范围，需单独批准的异地测试拓扑、关联目标和重建恢复方案。 |
+| A-04 | 上次确认没有可解除的异地关联；本次确认 Managed Redis 账户仍在，但未复查数据库的关联清单，不能据此绑定解除对象。 | 如纳入范围，需复查并明确获批异地测试拓扑、关联目标和重建恢复方案。 |
 | S-03 | 现有 Storage 是 `Standard_ZRS`，无辅助区域，不能做计划性区域切换。 | 使用获批准且满足计划性切换条件的异地冗余测试账户；不为测试直接修改当前账户。 |
-| B-03 | 区域有主题／订阅状态动作，但当前被绑定的 Service Bus namespace 中主题数为 **0**，没有可绑定的测试订阅。动作不会自动恢复原状态。 | 先明确专用测试 topic/subscription，并为两个变体分别确认目标权限、原状态和恢复步骤；不可复用队列动作。 |
 | L-01 | 区域有后端管理状态动作，但在当前 scope 中只查到 AKS 节点资源组的 Load Balancer，没有获批的独立测试 LB/后端。 | 选定独立测试 LB、后端池和地址；不操作 AKS 托管共享 LB。 |
 | D-02 | 当前 Cosmos DB 账户只有 **1 个区域**，且原测试范围未选此场景。 | 如纳入范围，需获批多区域测试账户、明确目标区域及读写恢复检查。 |
 
@@ -290,13 +297,13 @@
 | 非原生：数据恢复／异地 | M-03、P-03、S-02、S-04、B-05、H-05、H-06 | 用服务自身 PITR、软删除／版本和复制／切换能力。S-02 还缺可读辅助区域；只复制元数据不等于复制数据。 |
 | 非原生：缓存、客户端和时序 | R-03、R-04、A-03、S-01、B-04、H-04、C-02、C-03、C-05、D-01 | 需专用测试客户端及协议／应用控制；旧 Redis 全库清空须用获批隔离数据面的专项测试，不能借用 Managed Redis Action。 |
 | 非原生：路由探针 | L-03、G-03 | 需专用后端和可控探针异常；管理面摘流不等于探针异常。 |
-| 待核验：网络隔离或缺目标 | N-06、I-01、M-04、A-01、L-02、G-02、C-01、C-04 | 尚无满足单节点、单客户端、单依赖／域名或网格控制面边界的等价动作与恢复证据。MySQL 当前无独立只读副本；HA standby 不是只读副本。没有获批独立 LB／Gateway 后端或网格目标时不绑定共享资源。 |
+| 待核验：网络隔离或缺目标 | N-06、I-01、M-04、A-01、L-02、G-02、C-01、C-04 | 尚无满足单节点、单客户端、单依赖／域名或网格控制面边界的等价动作与恢复证据。上次未发现独立 MySQL 只读副本；本次未重查副本列表，HA standby 不是只读副本。没有获批独立 LB／Gateway 后端或网格目标时不绑定共享资源。 |
 | 部分支持：依赖未建立 | H-03、G-01、V-02、E-03 | 部分底层故障能力存在，但缺已核实的消费者 Pod、获批 Gateway 后端或符合资格的 Broker 压力目标；还需应用／路由层时序和恢复验收。 |
 | 部分支持：可复用现有动作但未建立完整用例 | V-01、E-01、E-02 | V-01 可复用 V-09；E-01 可评估使用已绑定旧 Redis 重启动作；E-02 可复用 B-01。分别还需 Broker 持久性、缓存回源或发件箱／唯一业务效果验证，不能算独立 Scenario 已建立。 |
 
 ### 4.4 既有运行记录
 
-以下运行历史已通过 ARM 核对；管理面影响及业务验收依据[原生测试报告](./chaos-studio-native-test-report.md)，本次未重跑：
+以下是 2026-11-23 已核对的运行历史；管理面影响及业务验收依据[原生测试报告](./chaos-studio-native-test-report.md)：
 
 | 项目 | 实际情况 |
 | --- | --- |
@@ -306,15 +313,65 @@
 | 尚未执行 | 其余 61 项未执行；包括尚待配置、目标不满足、未获授权、本轮不选及未来范围。 |
 | 尚未证明 | 完整技术验收、真实业务可用性、事务和消息完整性、端到端恢复时间，不能从原生运行成功直接推定通过。 |
 
+**2026-12-24 重跑：** 直接调用现有 `approved-targets` 的 Chaos Studio Validate / Execute API，不重新部署。4 项串行运行，均解析到原获批目标；Run 和 Action 均为 `Succeeded`，逐项确认实体恢复 `Active`、Resource Health 恢复 `Available` 后才进行下一项。批次结束后 Workspace 无活动运行。
+
+| 编号 | 实际观察到的管理面状态 | Run 时长 | 管理面 |
+| --- | --- | --- | --- |
+| B-01 | 队列 `Active → SendDisabled → Active` | 70 秒 | Passed |
+| B-02 | 队列 `Active → ReceiveDisabled → Active` | 69 秒 | Passed |
+| H-01 | 事件中心 `Active → SendDisabled → Active` | 69 秒 | Passed |
+| H-02 | 事件中心 `Active → Disabled → Active` | 69 秒 | Passed |
+
+该批次证据单独保存，未覆盖 11 月记录。没有真实生产者或消费者流量及消息对账，端到端结论为 **Inconclusive**。PostgreSQL 在该批次复查时已恢复 `Ready` / `Healthy`，未触发数据库切换；VM 和 AKS 的后续测试另行记录。
+
+**2026-12-24 后续单 VM 压力测试：** 保留 V-03 首次 `AgentInstallationError` 的记录。等待 Workspace 自动安装的 LinuxAgent 扩展达到 `Succeeded`，复核单 VM 目标、当前 Validate 和健康基线，再分别执行一次 V-03 和 V-04；未手动启动代理或调整网络。两次原生动作及事后健康检查均通过。分钟级 CPU / 可用内存指标在动作窗口有相应变化，但不能证明精确压力幅度；未验证端到端 RocketMQ 消息投递及对账，业务结论为 **Inconclusive**。
+
 **执行原则：** 仅在明确授权的非生产目标上测试，每次一个故障；先确认范围、备份、停止条件和恢复方法。清库、强制切换、区域切换、拓扑变更另行确认风险。取消运行不等于业务恢复，本清单不构成部署或故障执行授权。
 
 执行步骤见[部署与测试操作手册](./terraform-deployment-runbook.md#chaos-test-operations)，真实结果见[原生测试报告](./chaos-studio-native-test-report.md)，工程任务见[实施计划](./chaos-studio-implementation-plan.md)。
+
+### 4.5 AKS Extension 应用韧性场景
+
+使用原私有 AKS、原 Workspace 和扩展已授权的 `chaos-targets`。2026-12-24 实测 UK South `2026-11-01` Action 目录包含 5 个 Pod 动作；同区域 `2026-08-01-preview` 的目录没有这些动作，不能用此前 PaaS 场景的 API 版本推断 Pod 支持。部署成功、原生校验成功、故障真实命中和业务达标分别判定。
+
+持续探测使用[有时限的探测 Job](../stacks/cluster/fixtures/chaos-http-continuous.yaml)，流量本身不带故障目标标签。资源和网络场景使用[双副本依赖测试 API](../stacks/cluster/fixtures/chaos-dependency-api.yaml)：API 把 NGINX 作为独立下游，每次请求最多尝试两次，用响应头记录实际尝试次数及提供响应的副本。已本地验证正常路径、一次重试、重试耗尽返回 `503`，不将本地验证等同于 AKS 故障验收。新场景经 ARM 创建，尚未导入原 Chaos Terraform state；避免用旧输入重复创建。
+
+**K-02–K-05 共用基线 Passed：** 两跳测试已部署到现有私有 AKS。集群内 Job 的 20 次无故障请求全部成功，两个 API 副本均提供响应，下游每次一次成功。此结果不代表 CPU、内存、延迟或丢包故障已运行。
+
+| 场景 | 隔离目标及强度 | 通过条件与恢复检查 |
+| --- | --- | --- |
+| K-01 | 现有双副本 NGINX。业务标签再加临时唯一标签，选择器必须恰好命中一个 Ready Pod；常规优雅删除一次，替换 Pod 不继承该标签。 | 请求在故障前、动作中、恢复后均有采样；原 UID 消失、未选中的副本保持 Ready、两个 Ready 副本在原 UID 消失后 60 秒内恢复。动作期请求成功率至少 99%，连续失败不超过 1 次；报告每 10 秒窗口的 P95。 |
+| K-02 | 新增与 NGINX 独立的测试 HTTP API，具备 shell 和 `awk`；固定 2 副本，对一个容器施加 1 核、最多 60 秒。先不启用 HPA。 | 指定容器的 CPU 或限流计数发生可关联变化；未选副本不重启；压测结束后 60 秒内 P95 回到基线的 2 倍以内。验证 HPA 时另做一轮并报告扩容时间。 |
+| K-03 | 同一个隔离 API 的独立运行；内存压力先取 16 MiB，容器至少留出该值加安全余量，最多 60 秒。 | 观察选中容器内存增量、OOM 和重启；未选副本不受影响，退出后恢复基线。无可信容器采样则为 Inconclusive。 |
+| K-04 | 独立 HTTP 客户端 → 测试 API → 假下游服务；故障限一个 API Pod，延迟 100 ms、无抖动、最多 60 秒。 | 分别测目标与对照路径并核对超时率、P95 和下游请求量；应观测到目标路径延迟变化，且恢复后连通。 |
+| K-05 | 同一条独立链路，单独运行；一个 API Pod 丢包 5%、最多 60 秒。每个探测请求只发一次，API 对下游最多重试一次。 | 记录超时和重试次数，核对下游调用量不超过原始请求数的 2 倍。无真实受影响证据不判通过。 |
+
+K-04/K-05 先核实 Linux amd64、daemon 就绪、探针容忍时间覆盖故障窗口，以及被测 Pod 的残留网络影响恢复权限。原生状态为 `Succeeded` 后仍须实际验证连通性；若残留，仅替换已获准的目标测试 Pod，确认恢复再进入下一项。任何单次运行的目标、权限或采样不足均不扩大影响范围来凑覆盖。
+
+**2026-12-24 K-01 云端实测：** 执行前用私网 Kubernetes API 确认选择器只匹配一个原 Pod。原生 Run 和唯一 Action 均 `Succeeded`，记录的 Action 时间跨度约 132 秒（场景参数为 60 秒，不等同于实测故障时长）。两个替代 Pod 在记录窗口内同一秒创建，两个原 UID 均消失；事后为 2/2 Ready，无临时标签。实时观察在未选副本失去 Ready 时中止，不能证明 60 秒补齐门槛。Pod events 访问被拒，AKS 当时未配置诊断日志导出，不能据此断定哪个组件执行了两次替换。
+
+| K-01 HTTP 样本 | 成功 / 总数 | 各 10 秒窗口 P95 范围 |
+| --- | ---: | ---: |
+| 原生动作前的完整窗口 | 20 / 20 | 50–298 ms |
+| 完全落在原生动作区间内 | 118 / 120（98.33%） | 41–68 ms |
+| 原生动作后的完整窗口 | 110 / 110 | 38–74 ms |
+| 整轮 | 268 / 270，连续失败 2 次 | 38–298 ms |
+
+边界窗口仅计入整轮，不用于分阶段判定。K-01 未达到 99% 和最多一次连续失败的门槛。**不要从 Portal 重跑当前 K-01，也不要给 K-02–K-05 添加执行标签。** `Validate` 只证明解析到了预期 AKS 和 Action 参数，并不证明扩展在集群内仅操作一个 Pod。恢复执行前，先用审计或扩展证据核对控制副本变化原因，并用目标和对照分属不同 workload 的专用 fixture 验证隔离；不能用当前同 Deployment 内的临时 Pod 标签替代该验证。
+
+后续只读核对确认：UK South `2026-11-01` Pod Delete Action 的 `AppKind` 定义为标签解析所针对的工作负载类型，默认为 `deployment`，不能用 Pod 层的一次标签查询证明作用域。相同时间段内 AKS 与节点资源组的 Azure Activity Log 没有相关管理面操作；它不是 Kubernetes 审计日志，无法归因。已为下一轮加入[只读工作负载隔离检查](../modules/chaos-validation/check_pod_target.py)：分别核对目标和对照的单副本 Deployment、Ready Pod 及其 ReplicaSet 所有权，不执行故障。
+
+**独立 Canary 基线 Passed：** [目标／对照 fixture](../stacks/cluster/fixtures/chaos-http-canary.yaml)已部署到同一私有 AKS。两个 Ready Pod 位于不同节点，目标标签在 Deployment 和 Pod 层各匹配一个，独立 ClusterIP Service 的集群内 HTTP Job 实测 60/60 成功。原 NGINX Deployment 和 Service 未修改；这次未触发故障。
+
+最初的临时角色以及后续自定义只读角色未能稳定读取 Events 和 ReplicaSets。改为将 Azure 内置 `Azure Kubernetes Service RBAC Reader` 仅授予跳板机托管身份、仅作用于 `chaos-targets`。跳板机实测两个 Events API 及 ReplicaSets 均返回 `200`；权限自查确认不能列出 Secret 或删除 Pod。两个 Canary 的 Pod → ReplicaSet → Deployment UID 链及不同节点均已独立核实。补查原 K-01 的两个旧 Pod，均有 `Killing` 事件，只证明容器被停止，不能识别删除请求的发起者；未重放故障。
+
+收尾复查：Workspace 无活动运行；K-01 只有上述一次运行，K-02–K-05 各为零次。跳板机上的两条临时 namespace 写权限已撤销，保留原集群只读清点权限。
 
 ## 五、能力依据
 
 以上链接均为微软官方文档，本次已查阅。判断方式是：**动作目录确认原生能力，扩展文档确认 Pod 能力，服务文档确认备份及异地恢复能力；项目记录说明当前是否具备条件、是否已经执行。**
 
-本次通过 ARM 读取了现有 Workspace、Scenario、Configuration、运行历史、UK South 区域动作目录和指定 scope 的相关目标元数据；未执行新的原生 Validate 或故障，未改动 Azure 资源、RBAC 或 Terraform state，也未重新验证 AKS 私网内 workload、应用数据面和恢复资格。官方有能力不代表当前目标必然适用；官方目录未列出也不写成所有产品版本永久不支持。
+2026-12-24 首轮通过 ARM 和 Azure Resource Graph 复核 Workspace、Scenario、Configuration 和区域动作目录。B-03 首次尝试采用专用 topic 级授权，无法通过 namespace 层写权限校验；后续迁到独立 namespace 才完成双变体实测。原 namespace 不扩大授权，原 Platform state 中的实体和队列保留。
 
 [cs-catalog]: https://learn.microsoft.com/en-us/azure/chaos-studio/chaos-studio-workspaces-supported-resources
 [cs-compute]: https://learn.microsoft.com/en-us/azure/chaos-studio/chaos-studio-workspaces-supported-resources#compute

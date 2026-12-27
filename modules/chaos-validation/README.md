@@ -160,3 +160,31 @@ python3 modules/chaos-validation/campaign.py \
 ```
 
 The checker validates one identified complete recovery observation and each configured window from observation start, requiring per-stream minimum samples, success and p95/deadline thresholds. A healthy aggregate with missing windows is `Inconclusive`; duplicate/mixed/malformed evidence is `Blocked`. Passing covers only those recorded availability windows, not live evidence freshness, later regressions, incident RTO, business integrity or case certification. Retain private ledger/WAL evidence safely before TTL cleanup; do not destroy targets or a backend as cleanup.
+# Workspace 回归测试（20 项 / 21 个 Scenario）
+
+`validate_workspace_retest.py` 对现有 Workspace 的 21 个 `approved-targets` 做原生 Validate，
+不调用 Execute，也不修改角色或目标。AKS Pod 场景只核对执行计划中的 `externalResource`；
+真实 Pod 匹配仍由私网执行端核对。报告比较的是**当前配置的目标**，不是新的授权清单。
+
+```bash
+umask 077
+mkdir -m 700 local-state/dev/chaos-retest-new
+report=local-state/dev/chaos-retest-new/validate.private.json
+python3 modules/chaos-validation/validate_workspace_retest.py --output "$report"
+python3 modules/chaos-validation/retest_b03.py --report "$report" \
+  --isolation-evidence local-state/dev/servicebus-b03-isolation-20261224
+python3 modules/chaos-validation/retest_vm_pressure.py --report "$report"
+```
+
+上面两条 `retest_*.py` 命令默认只预检。明确授权并确认前一项已恢复后，才可单独给一个命令
+附加 `--execute`，不要并行执行。常规 PaaS 用例继续使用 `run_native_case.py`，
+其 `--config-dir` 指向具有授权输入、Workspace 描述和区域目录的新私有批次目录。
+不要重用已提交 Execute 的日志目录，POST 不确定时继续观察同一个 Run，不重放。
+B-03 会核对有权显式恢复实体，不使用共享 namespace；VM 脚本只执行已知最低强度的两个压力
+场景，不重启 VM。不自动执行强制数据库切换、节点关停或 Pod 故障。
+
+B-03 会拒绝实际 Action 时长不是 `PT1M` 的配置。`PartiallySucceeded` 是终态，B-03 仍会
+恢复并核对 `Active` 基线，但不判定为通过。VM 脚本使用 Execute 返回的 `Location`
+跟踪该次 Run；临时读取或日志写入失败不会跳过终态后的 RocketMQ 和 Resource Health 检查。
+无法确认 Run 身份、终态、恢复或最终证据时，停止批次并保留私有日志。请在 Workspace Run
+历史中核对该次尝试，不要重新发送 Execute。

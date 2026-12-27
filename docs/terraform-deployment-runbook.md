@@ -485,11 +485,44 @@ python3 modules/chaos-validation/observe_native_run.py p01-postgresql-planned-fa
 | V-09 | 确认 broker 及所有间接消费者中断许可/备份 → 基线 guest、服务和恢复 → 核对 `v09-private-vm-restart` 的单 VM → Validate/授权 Execute → 核对 VM running、guest、broker/store 及消费者恢复 |
 | N-07 | 从 AKS `nodeResourceGroup` 属性映射 User VMSS → 重新枚举 zone 的真实实例，须恰好一个 → 核验剩余容量、workload/存储/副本放置 → 确认 `n07-single-user-node-shutdown` 的 region/zone/GracefulShutdown → Validate/独立授权 → 恢复实例、节点/Pod/业务；排除 System |
 | V-03, V-04 | 核验现有 VM identity、受支持 OS/架构、public outbound、headroom 与恢复 → 获批补前置 → 单 VM 小强度短时 CPU/memory 场景 → Validate/授权 Execute → 核验 guest/服务。原生运行自动安装并保留 agent，不手装 classic agent、不开放网络 |
-| K-01, K-02, K-03, K-04, K-05 | 使用已有私网操作端 → 核验 Linux/架构/Kubernetes/OIDC/WI/RBAC/扩展及当前 namespace AND labels 的获批 workload → 核验 subscriber/控制组件/恢复路径 → 分别定义 Pod delete/CPU/memory/latency/loss 单 Action → Validate/独立授权与真实功能验证。private AKS 是未验证配置，不当作明确不支持，不新建应用补数量 |
+| K-01, K-02, K-03, K-04, K-05 | 使用已有私网操作端，核验 Linux/架构/Kubernetes/OIDC/WI/RBAC、扩展及获批 workload。现有 Workspace 内五个单 Action Scenario 均通过 Validate；K-01 的单 Pod 隔离验收未通过，暂停其重跑及其余四项注入，见下文。 |
 | N-01 | 单独批准整个 zone 的影响 → 确认所有实际实例、跨 zone 放置、剩余容量与存储 → 新建精确 VMSS/zone 配置 → Validate/单故障/恢复；不复用 N-07 单节点授权 |
 | N-02, N-03 | 先确认 VMSS CPU/memory Action 的精确实例边界、身份/出站和备用容量 → 仅获批实例的配置与权限 → Validate/授权 Execute → 节点/业务恢复；未证明单实例时不压整池 |
 | B-03 | 选现有独立 topic/subscription → 核对当前 Action/schema/状态恢复许可 → 配置对应实体与最小权限 → Validate/单次 Execute → 恢复原状态并检查投递；queue 结果不替代 |
 | A-02 | 确认 Managed Redis 专用数据库与全部数据可重建 → 单独批准不可撤销 flush 与重建 → 核对 DatabaseName/目标/Action → Validate/Execute → 重建并核对源数据；不把 Legacy reboot 当 flush |
+
+**VM 压力代理准备异常：** 若首次运行在准备阶段返回 `AgentInstallationError`，不重放原 Execute。先核实失败运行已终止、业务与 Resource Health 已恢复，并检查 Workspace 自动安装的 LinuxAgent 是否最终达到 `Succeeded`。扩展已安装但代理在非测试期停止，可以是正常待命；不手工启动或覆盖扩展设置。只有确认安装条件已变化并重新通过精确目标 Validate，才创建新证据记录并重试一次。2026-12-24 按此流程在获批 VM 上完成 V-03/V-04；两项原生动作和健康恢复通过，端到端消息验收未执行。
+
+**私有 AKS 操作路径：** 2026-12-24 已在获批跳板机启用系统分配托管身份，并仅在本 AKS 分配库存读取的自定义 Azure RBAC 角色。通过 VM Run Command 在跳板机内获取 IMDS 令牌并连接 Private Link，使用 AKS CA 验证 TLS；不复制 kubeconfig/令牌，不开放 SSH 或公网 API。已成功读取节点及扩展相关 namespace 的 Pod 和 Deployment；部分集群范围或 PDB 查询仍被拒绝，不能以此判定节点故障恢复条件已满足。部署 HTTP 测试负载使用仅在 `chaos-targets` 生效的临时写授权，部署后已撤销并验证；现在仅保留原有读取权限。
+
+**K-01 HTTP 测试负载：** [双副本 NGINX 和 ClusterIP Service](../stacks/cluster/fixtures/chaos-http.yaml)、[基线探测 Job](../stacks/cluster/fixtures/chaos-http-baseline.yaml)及[持续探测 Job](../stacks/cluster/fixtures/chaos-http-continuous.yaml)仅用于 `chaos-targets`。使用现有获准私网操作端；部署前核对同名资源，不覆盖。无故障基线需两个不同 User 节点上的副本 Ready、Service 有两个 Ready 端点、Job 连续 60 次 HTTP 成功。持续 Job 通过 `kubectl create -f` 创建唯一实例，故障场景不得匹配该 Job 或控制组件；及时保存终止消息并按原生 Action 时间对齐，Job `Complete` 只表示采样完成。
+
+**Portal 与执行闸门：** 在现有 Workspace 的 **Scenarios** 下选对应场景和 `approved-targets`。当前仅查配置和历史，不点运行。K-01 执行前的组合选择器在 Kubernetes 恰好命中一个 Pod，但原生 `Succeeded` 后两个原副本均被替换，HTTP 也未达标；见[覆盖计划 §4.5](./chaos-test-and-coverage-plan.md#45-aks-extension-应用韧性场景)。查阅扩展或 Kubernetes 审计证据并复核独立 workload 隔离后，再恢复故障测试。不要放宽私网或权限来绕过闸门。五个 Pod Scenario 和 Configuration 当前由 ARM 单独管理，使用 `2026-11-01`；在明确迁移所有权之前，不从旧 Terraform 模板重复创建。
+
+下一轮用[独立 NGINX 目标／对照 fixture](../stacks/cluster/fixtures/chaos-http-canary.yaml)：两个不同的单副本 Deployment、不同节点、单独的内部 Service，旧双副本不变。仅在获准的空名称上用 `kubectl create -f` 创建，不覆盖同名对象。Deployment 元数据和 Pod 模板均标记 `app.kubernetes.io/name=<deployment-name>`，不使用只有运行中 Pod 能匹配的标签。使用获准的私网操作端和只读 Kubernetes 身份运行：
+
+```bash
+python3 modules/chaos-validation/check_pod_target.py \
+  --context "$APPROVED_AKS_CONTEXT" --target chaos-canary-target --control chaos-canary-control
+```
+
+此检查需要在 `chaos-targets` 读取 Deployments、Pods 和 ReplicaSets；读取被拒或检查失败时不得启动。成功时，将输出的 `namespace`、`appKind` 和 `labelSelector` 逐项对照 Scenario Action，仍须复核原生 Validate、实时目标和恢复条件；命令不提交 Execute，也不证明实际注入和恢复。
+
+跳板机托管身份使用限定在 `chaos-targets` 的内置 `Azure Kubernetes Service RBAC Reader` 读取 Events 和 ReplicaSets，保留原集群清点权限。验证以跳板机实际 Kubernetes API 响应为准，不以 ARM 角色分配创建成功为准；同时确认该身份不能列出 Secret 或删除 Pod。不要改为集群级 Reader、Writer 或 Admin。
+
+**K-02–K-05 两跳基线：** [双副本测试 API 和 ClusterIP Service](../stacks/cluster/fixtures/chaos-dependency-api.yaml)调用同 namespace 的 NGINX；无故障时应看到两个 API 副本均返回 `200`、响应体 `downstream-ok`、`X-Downstream-Attempts: 1`。做单 Pod 资源或网络测试前，需另备目标与对照的独立采样：CPU 或限流计数、内存／OOM／重启、直接路径延迟／超时与下游重试。不能以 Service 聚合成功率或 Validate 代替这些证据。K-04/K-05 结束后还需确认目标网络实际恢复，再进行下一项。
+
+<a id="b03-fixture"></a>
+
+**B-03 专用实体：** 当前 dev 已在原 Platform state 创建 `chaos-b03-topic` 和其下 `chaos-b03-subscription`，两者以及原队列均已核实为 `Active`。继续使用 [dev 配置](../environments/dev-variables.tfvars) 中的 `components.servicebus=true`、`enable_servicebus_b03_fixture=true`，否则已部署的实体会进入删除计划。其他环境默认关闭；纳入范围时只允许新增两个专用实体，不得修改既有队列、namespace、网络或 AKS。其他资源停止导致 refresh 失败、或 plan 含无关变更时，不应用该计划。
+
+实体完成部署且状态核实后，在原 Chaos stack 的完整私有输入中分别追加独立 Scenario/Configuration：topic 用 `microsoft-servicebus-changetopicstate/1.0` 与 `topics=jsonencode(["chaos-b03-topic"])`，subscription 用 `microsoft-servicebus-changesubscriptionstate/1.0`、`topic=chaos-b03-topic` 与 `subscriptions=jsonencode(["chaos-b03-subscription"])`。两者均仅包含一个显式 namespace 目标，设置 `desiredState=Disabled`；须经过现有 `allow_destructive_configuration` 显式配置门槛，并按区域 catalog 与 Validate 核验 topic/subscription 管理面权限，不能为方便授予通用 Contributor 或数据面角色。运行前保存实体原状态；两个动作都是 Discrete，不自动恢复，单独授权的运行结束后须恢复原状态并核验投递。
+
+**B-03 隔离修复：** 原 topic 级授权不满足 Azure Validate 在 namespace 层检查的 `topics/write` 和 `topics/subscriptions/write`。使用[隔离环境 ARM 模板](../stacks/servicebus-b03/azuredeploy.json)新增 Standard namespace、专用 topic/subscription 和一条 Workspace 角色分配。只在该独立 namespace 授予 topic/subscription 管理面读写；原 namespace 的权限、原队列和原 Terraform 管理的实体不变。隔离环境禁用公网访问及 SAS，不用于消息数据面验收。
+
+**Portal 运行与恢复：** 两个原有场景共用各自的 `approved-targets`，现均指向新的隔离 namespace，仍由 ARM 管理，未纳入原 Terraform state。新资源若出现在 Azure Resource Graph、却未被原生 Validate 命中，可调用 Workspace `discover` 并重新 Validate；只在解析到唯一隔离目标时执行。在 Portal 中按顺序执行一个变体、核验指定实体变为 `Disabled`，再显式恢复该实体为 `Active` 并确认两个实体均为 `Active`，再运行另一个。两个 Action 均是 Discrete，不自动恢复。
+
+2026-12-24 两项原生 Validate 均通过；两个变体各执行一次，Run 和 Action 均 `Succeeded`，分别直接观察到 `Active → Disabled → Active`。原 namespace 的 topic、subscription 和队列均保持 `Active`。没有验证端到端发布、订阅或消息完整性。
 
 #### 已证实当前目标不兼容：2 项
 

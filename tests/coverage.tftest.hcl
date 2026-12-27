@@ -77,6 +77,29 @@ run "reject_case_duplicate_tags" {
   expect_failures = [var.tags]
 }
 
+run "servicebus_b03_fixture_is_opt_in" {
+  command = plan
+  variables {
+    components = { servicebus = true }
+  }
+  assert {
+    condition     = length(module.servicebus[0].topic_names) == 0 && contains(keys(module.servicebus[0].queue_names), "test-queue")
+    error_message = "Turning on Service Bus alone must leave the existing queue in place without adding a B-03 topic."
+  }
+}
+
+run "servicebus_b03_fixture_is_separate_from_test_queue" {
+  command = plan
+  variables {
+    components                    = { servicebus = true }
+    enable_servicebus_b03_fixture = true
+  }
+  assert {
+    condition     = toset(keys(module.servicebus[0].topic_names)) == toset(["chaos-b03-topic"]) && contains(keys(module.servicebus[0].queue_names), "test-queue")
+    error_message = "B-03 must add only the dedicated topic and retain the existing test queue."
+  }
+}
+
 run "new_azure_cache_is_distinct_and_has_workload_access" {
   command = apply
   variables {

@@ -1,0 +1,104 @@
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: chaos-canary-target
+      namespace: chaos-targets
+      labels: &targetLabels
+        app.kubernetes.io/name: chaos-canary-target
+        app.kubernetes.io/part-of: chaos-http-canary
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: chaos-canary-target
+      template:
+        metadata:
+          labels: *targetLabels
+        spec: &canaryPod
+          automountServiceAccountToken: false
+          nodeSelector:
+            kubernetes.azure.com/mode: user
+            kubernetes.io/os: linux
+            kubernetes.io/arch: amd64
+          tolerations:
+            - key: kubernetes.azure.com/scalesetpriority
+              operator: Equal
+              value: spot
+              effect: NoSchedule
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/part-of: chaos-http-canary
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+            fsGroup: 101
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: nginx
+              image: docker.io/nginxinc/nginx-unprivileged@sha256:e2a8fca8aa356d66159aaf8a877a9c126773635adf210503eefaaeaffeed6ad7
+              ports:
+                - name: http
+                  containerPort: 8080
+              readinessProbe:
+                httpGet:
+                  path: /
+                  port: http
+                periodSeconds: 3
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 32Mi
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: chaos-canary-control
+      namespace: chaos-targets
+      labels: &controlLabels
+        app.kubernetes.io/name: chaos-canary-control
+        app.kubernetes.io/part-of: chaos-http-canary
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: chaos-canary-control
+      template:
+        metadata:
+          labels: *controlLabels
+        spec: *canaryPod
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: chaos-http-canary
+      namespace: chaos-targets
+    spec:
+      type: ClusterIP
+      selector:
+        app.kubernetes.io/part-of: chaos-http-canary
+      ports:
+        - name: http
+          port: 80
+          targetPort: http

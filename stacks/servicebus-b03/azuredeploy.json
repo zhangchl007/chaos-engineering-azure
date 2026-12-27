@@ -1,0 +1,72 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "location": {
+      "type": "string",
+      "metadata": { "description": "Region of the isolated Service Bus test namespace." }
+    },
+    "workspacePrincipalId": {
+      "type": "string",
+      "metadata": { "description": "Object ID of the existing Chaos Studio Workspace identity." }
+    },
+    "entityRoleDefinitionId": {
+      "type": "string",
+      "metadata": { "description": "Existing management-only role for topic and subscription status operations." }
+    }
+  },
+  "variables": {
+    "namespaceName": "[concat('sb-b03-', uniqueString(resourceGroup().id))]",
+    "topicName": "chaos-b03-topic",
+    "subscriptionName": "chaos-b03-subscription",
+    "namespaceId": "[resourceId('Microsoft.ServiceBus/namespaces', variables('namespaceName'))]",
+    "topicId": "[resourceId('Microsoft.ServiceBus/namespaces/topics', variables('namespaceName'), variables('topicName'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.ServiceBus/namespaces",
+      "apiVersion": "2024-01-01",
+      "name": "[variables('namespaceName')]",
+      "location": "[parameters('location')]",
+      "sku": { "name": "Standard", "tier": "Standard" },
+      "tags": { "environment": "dev", "purpose": "chaos-b03-isolated", "managed_by": "arm" },
+      "properties": {
+        "disableLocalAuth": true,
+        "minimumTlsVersion": "1.2",
+        "publicNetworkAccess": "Disabled"
+      }
+    },
+    {
+      "type": "Microsoft.ServiceBus/namespaces/topics",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}', variables('namespaceName'), variables('topicName'))]",
+      "dependsOn": [ "[variables('namespaceId')]" ],
+      "properties": {}
+    },
+    {
+      "type": "Microsoft.ServiceBus/namespaces/topics/subscriptions",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}/{2}', variables('namespaceName'), variables('topicName'), variables('subscriptionName'))]",
+      "dependsOn": [ "[variables('topicId')]" ],
+      "properties": {}
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[format('Microsoft.ServiceBus/namespaces/{0}', variables('namespaceName'))]",
+      "name": "[guid(variables('namespaceId'), parameters('workspacePrincipalId'), parameters('entityRoleDefinitionId'))]",
+      "dependsOn": [ "[variables('namespaceId')]" ],
+      "properties": {
+        "principalId": "[parameters('workspacePrincipalId')]",
+        "principalType": "ServicePrincipal",
+        "roleDefinitionId": "[parameters('entityRoleDefinitionId')]"
+      }
+    }
+  ],
+  "outputs": {
+    "namespaceId": {
+      "type": "string",
+      "value": "[variables('namespaceId')]"
+    }
+  }
+}

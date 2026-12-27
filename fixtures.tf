@@ -141,7 +141,14 @@ module "servicebus" {
   location            = var.location
   subnet_id           = module.kube_network.subnet_ids["privateendpoint-subnet"]
   private_dns_zone_id = azurerm_private_dns_zone.service["messaging"].id
-  tags                = local.tags
+  topics              = var.enable_servicebus_b03_fixture ? { "chaos-b03-topic" = {} } : {}
+  subscriptions = var.enable_servicebus_b03_fixture ? {
+    "chaos-b03-subscription" = {
+      name      = "chaos-b03-subscription"
+      topic_key = "chaos-b03-topic"
+    }
+  } : {}
+  tags = local.tags
 }
 
 module "storage" {

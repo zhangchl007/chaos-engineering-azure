@@ -179,6 +179,37 @@ run "explicit_queue_list_and_scoped_permissions" {
   }
 }
 
+run "b03_binds_separate_topic_and_subscription_actions" {
+  command = plan
+  variables {
+    enabled                         = true
+    allow_destructive_configuration = true
+    scenarios = {
+      b03-topic = {
+        action_id   = "microsoft-servicebus-changetopicstate/1.0"
+        description = "Disable only the dedicated topic."
+        target_ids  = ["/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/fixture/providers/Microsoft.ServiceBus/namespaces/test"]
+        parameters  = { desiredState = "Disabled", topics = jsonencode(["chaos-b03-topic"]) }
+      }
+      b03-subscription = {
+        action_id   = "microsoft-servicebus-changesubscriptionstate/1.0"
+        description = "Disable only the dedicated subscription."
+        target_ids  = ["/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/fixture/providers/Microsoft.ServiceBus/namespaces/test"]
+        parameters  = { desiredState = "Disabled", topic = "chaos-b03-topic", subscriptions = jsonencode(["chaos-b03-subscription"]) }
+      }
+    }
+  }
+  assert {
+    condition = alltrue([
+      for name, scenario in var.scenarios :
+      one(azapi_resource.scenario[name].body.properties.actions).actionId == scenario.action_id &&
+      tomap({ for parameter in one(azapi_resource.scenario[name].body.properties.actions).parameters : parameter.key => parameter.value }) == scenario.parameters &&
+      toset(azapi_resource.configuration[name].body.properties.resourceTargeting.include.resources) == scenario.target_ids
+    ])
+    error_message = "Each B-03 variant must retain a separate action, the exact entity parameters, and one namespace target."
+  }
+}
+
 run "managedredis_database_required" {
   command = plan
   variables {

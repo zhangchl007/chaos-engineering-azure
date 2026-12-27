@@ -11,11 +11,9 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from run_native_case import (
-    Client, DEFAULT_CONFIG_DIR, RETRYABLE_MANAGEMENT_STATUS, TERMINAL, az, create_journal, load_inputs,
+    Client, DEFAULT_CONFIG_DIR, RETRYABLE_MANAGEMENT_STATUS, WORKSPACE_TERMINAL, az, create_journal, load_inputs,
     save_observation, utc, wait_for_terminal_run,
 )
-
-VM_TERMINAL = TERMINAL | {"PartiallySucceeded"}
 
 os.umask(0o077)
 parser = argparse.ArgumentParser(description="Preflight or serially exercise the two bounded VM pressure scenarios")
@@ -109,7 +107,7 @@ for name, action_id in zip(names, ("cpuPressure", "physicalMemoryPressure")):
         continue
     with ThreadPoolExecutor(max_workers=6) as pool:
         histories = pool.map(lambda s: c.listing(s["id"] + "/runs" + q), c.listing(w + "/scenarios" + q))
-        assert all(run["properties"]["status"] in VM_TERMINAL for page in histories for run in page)
+        assert all(run["properties"]["status"] in WORKSPACE_TERMINAL for page in histories for run in page)
     previous = {x["id"] for x in c.listing(sid + "/runs" + q)}
     path = root / (name + ".private.json")
     record = {"scenario": name, "baseline": "Ready", "validation": validation,
@@ -132,7 +130,7 @@ for name, action_id in zip(names, ("cpuPressure", "physicalMemoryPressure")):
     print(name, "Execute accepted", flush=True)
     run_id = accepted_run_id(headers, sid, cid, previous)
     record["run_id"] = run_id
-    run = wait_for_terminal_run(c, run_id + q, record, save, VM_TERMINAL, time.monotonic() + 420)
+    run = wait_for_terminal_run(c, run_id + q, record, save, WORKSPACE_TERMINAL, time.monotonic() + 420)
     if run["id"].lower() != run_id.lower():
         raise ValueError("Run response did not match Execute Location")
     wait_for_guest_recovery()

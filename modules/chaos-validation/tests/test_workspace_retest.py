@@ -77,7 +77,7 @@ class RetestExecutionTests(unittest.TestCase):
         ):
             runpy.run_path(str(DIRECTORY / script), run_name="__main__")
 
-    def test_b03_rejects_missing_or_longer_live_duration_before_validate_or_execute(self):
+    def configure_b03(self):
         namespace = "/subscriptions/demo/resourceGroups/lab/providers/Microsoft.ServiceBus/namespaces/test"
         binding = {"resourceTargeting": {"include": {"resources": [namespace]}}}
         original = {"resourceTargeting": {"include": {"resources": [namespace + "-original"]}}}
@@ -90,22 +90,87 @@ class RetestExecutionTests(unittest.TestCase):
         self.client.listing.side_effect = lambda url: (
             [{"actions": ["Microsoft.ServiceBus/namespaces/*"], "notActions": []}] if "/permissions?" in url else []
         )
+        action = {
+            "actionId": "microsoft-servicebus-changetopicstate/1.0",
+            "parameters": [{"key": "topics", "value": '["chaos-b03-topic"]'},
+                           {"key": "desiredState", "value": "Disabled"}],
+        }
+        return namespace, binding, case, action
+
+    def test_b03_rejects_missing_or_longer_live_duration_before_validate_or_execute(self):
+        _, binding, _, action = self.configure_b03()
         for duration in ({}, {"duration": "PT5M"}):
             with self.subTest(duration=duration):
                 self.client.get.side_effect = [
                     {"properties": {"publicNetworkAccess": "Disabled", "disableLocalAuth": True}},
                     {"properties": binding},
-                    {"properties": {"actions": [{
-                        "actionId": "microsoft-servicebus-changetopicstate/1.0",
-                        "parameters": [{"key": "topics", "value": '["chaos-b03-topic"]'},
-                                       {"key": "desiredState", "value": "Disabled"}],
-                        **duration,
-                    }]}},
+                    {"properties": {"actions": [dict(action, **duration)]}},
                 ]
                 with self.assertRaisesRegex(ValueError, "one-minute duration"):
                     self.run_script("retest_b03.py", "--isolation-evidence", str(self.root))
                 self.client.operation.assert_not_called()
                 self.client.request.assert_not_called()
+
+    def test_b03_ignores_case_only_history_and_restores_a_partial_run_without_passing(self):
+        namespace, binding, case, action = self.configure_b03()
+        scenario = f"{self.workspace}/scenarios/{case}"
+        old = scenario + "/runs/historical"
+        accepted = scenario + "/runs/Accepted"
+        target = namespace + "/topics/chaos-b03-topic"
+        events = []
+        statuses = iter(["Running", "PartiallySucceeded"])
+        restored = False
+        self.client.operation.return_value = {"properties": {
+            "status": "Succeeded", "errors": [], "resources": [{"id": namespace}],
+        }}
+        self.client.request.return_value = (202, {}, None)
+        permission_listing = self.client.listing.side_effect
+
+        def listing(url):
+            path = url.split("?", 1)[0]
+            if path == self.workspace + "/scenarios":
+                return [{"id": scenario}]
+            if path == scenario + "/runs":
+                if self.client.request.called:
+                    return [{"id": old.upper()}, {"id": accepted}]
+                return [{"id": old, "properties": {"status": "PartiallySucceeded"}}]
+            return permission_listing(url)
+
+        def get(url):
+            path = url.split("?", 1)[0]
+            if path == namespace:
+                return {"properties": {"publicNetworkAccess": "Disabled", "disableLocalAuth": True}}
+            if path == scenario + "/configurations/approved-targets":
+                return {"properties": binding}
+            if path == scenario:
+                return {"properties": {"actions": [dict(action, duration="PT1M")]}}
+            if "/runs/" in path.lower():
+                self.assertEqual(path, accepted)
+                status = next(statuses)
+                events.append(status)
+                return {"properties": {"status": status}}
+            state = "Disabled" if path == target and self.client.request.called and not restored else "Active"
+            return {"properties": {"status": state}}
+
+        def restore(args):
+            nonlocal restored
+            self.assertEqual(args[:3], ["servicebus", "topic", "update"])
+            self.assertIn("Active", args)
+            events.append("restore")
+            restored = True
+
+        self.client.listing.side_effect = listing
+        self.client.get.side_effect = get
+        self.cli.side_effect = restore
+        with self.assertRaisesRegex(RuntimeError, "PartiallySucceeded; Active baseline verified"):
+            self.run_script("retest_b03.py", "--isolation-evidence", str(self.root))
+        self.assertEqual(events, ["Running", "PartiallySucceeded", "restore"])
+        journal = json.loads((self.root / (case + ".private.json")).read_text())
+        self.assertEqual(journal["previous_run_ids"], [old])
+        self.assertEqual(journal["run_id"], accepted)
+        self.assertTrue(journal["restored"])
+        self.assertNotIn("complete", journal)
+        self.client.request.assert_called_once()
 
     def configure_vm(self, *first_statuses, fail_health_once=False):
         self.events = []

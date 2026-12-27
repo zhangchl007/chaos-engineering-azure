@@ -6,8 +6,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from b03_recovery import recover_accepted_execute
-from run_native_case import Client, DEFAULT_CONFIG_DIR, TERMINAL, az, create_journal, load_inputs, utc
+from b03_recovery import discover_new_run, recover_accepted_execute
+from run_native_case import Client, DEFAULT_CONFIG_DIR, WORKSPACE_TERMINAL, az, create_journal, load_inputs, utc
 
 os.umask(0o077)
 parser = argparse.ArgumentParser(description="Preflight or serially execute the isolated B-03 variants")
@@ -112,7 +112,7 @@ for index, label in enumerate(("topic", "subscription")):
         continue
     with ThreadPoolExecutor(max_workers=6) as pool:
         histories = pool.map(lambda s: c.listing(s["id"] + "/runs" + q), c.listing(w + "/scenarios" + q))
-        assert all(run["properties"]["status"] in TERMINAL for page in histories for run in page)
+        assert all(run["properties"]["status"] in WORKSPACE_TERMINAL for page in histories for run in page)
     previous = {x["id"] for x in c.listing(sid + "/runs" + q)}
     target = entities[index]
     path = root / (name + ".private.json")
@@ -138,16 +138,13 @@ for index, label in enumerate(("topic", "subscription")):
         while time.monotonic() < end:
             journal["samples"].append([utc(), state(target)])
             if run_id is None:
-                new = [x["id"] for x in c.listing(sid + "/runs" + q) if x["id"] not in previous]
-                assert len(new) <= 1
-                if new:
-                    run_id, = new
-                    assert run_id.lower().startswith((sid + "/runs/").lower())
+                run_id = discover_new_run(sid, c.listing(sid + "/runs" + q), previous)
+                if run_id is not None:
                     journal["run_id"] = run_id
             if run_id:
                 journal["run"] = c.get(run_id + q)
             save()
-            if run_id and journal["run"]["properties"]["status"] in TERMINAL:
+            if run_id and journal["run"]["properties"]["status"] in WORKSPACE_TERMINAL:
                 break
             time.sleep(5)
         else:
@@ -161,8 +158,10 @@ for index, label in enumerate(("topic", "subscription")):
         journal["restored"] = True
         save()
         run = journal["run"]["properties"]
+        if run["status"] != "Succeeded":
+            raise RuntimeError(f"B-03 Run ended as {run['status']}; Active baseline verified")
         summary, = run["scenarioRunSummary"]
-        assert run["status"] == summary["state"] == "Succeeded"
+        assert summary["state"] == "Succeeded"
         assert {x["id"].lower() for x in summary["resources"]} == {namespace.lower()}
         assert any(s == "Disabled" for _, s in journal["samples"])
         journal["complete"] = True
@@ -178,7 +177,6 @@ for index, label in enumerate(("topic", "subscription")):
                 run_id,
                 journal,
                 save,
-                TERMINAL,
                 lambda deadline: restore_active(index, target, deadline),
                 lambda deadline: verify_active(entities + controls, deadline),
             )

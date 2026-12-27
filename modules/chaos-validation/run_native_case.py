@@ -16,6 +16,7 @@ from urllib.error import HTTPError, URLError
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[2] / "local-state/dev/chaos-testing"
 API = "?api-version=2026-08-01-preview"
 TERMINAL = {"Succeeded", "Failed", "Canceled"}
+WORKSPACE_TERMINAL = TERMINAL | {"PartiallySucceeded"}
 RETRYABLE_MANAGEMENT_STATUS = {429, 500, 502, 503, 504}
 CASES = {
     "b01-servicebus-send-disabled": ("B-01", "service_bus", "queues", "SendDisabled", True),

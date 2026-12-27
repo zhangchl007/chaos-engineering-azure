@@ -183,7 +183,8 @@ python3 modules/chaos-validation/retest_vm_pressure.py --report "$report"
 B-03 会核对有权显式恢复实体，不使用共享 namespace；VM 脚本只执行已知最低强度的两个压力
 场景，不重启 VM。不自动执行强制数据库切换、节点关停或 Pod 故障。
 
-B-03 会拒绝实际 Action 时长不是 `PT1M` 的配置。VM 脚本使用 Execute 返回的 `Location`
+B-03 会拒绝实际 Action 时长不是 `PT1M` 的配置。`PartiallySucceeded` 是终态，B-03 仍会
+恢复并核对 `Active` 基线，但不判定为通过。VM 脚本使用 Execute 返回的 `Location`
 跟踪该次 Run；临时读取或日志写入失败不会跳过终态后的 RocketMQ 和 Resource Health 检查。
 无法确认 Run 身份、终态、恢复或最终证据时，停止批次并保留私有日志。请在 Workspace Run
 历史中核对该次尝试，不要重新发送 Execute。

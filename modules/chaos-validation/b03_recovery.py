@@ -1,6 +1,25 @@
 import time
 
-from run_native_case import wait_for_terminal_run
+from run_native_case import WORKSPACE_TERMINAL, wait_for_terminal_run
+
+
+def discover_new_run(scenario_id, runs, previous):
+    previous_keys = {run_id.lower() for run_id in previous}
+    candidates = {}
+    for run in runs:
+        run_id = run["id"]
+        run_key = run_id.lower()
+        if run_key not in previous_keys:
+            candidates.setdefault(run_key, run_id)
+    if len(candidates) > 1:
+        raise RuntimeError("Multiple new Runs found; refusing ambiguous restoration")
+    if candidates:
+        run_id, = candidates.values()
+        parent, _, name = run_id.rpartition("/")
+        if parent.lower() != scenario_id.lower() + "/runs" or not name:
+            raise ValueError("Discovered Run is outside the approved Scenario")
+        return run_id
+    return None
 
 
 def recover_accepted_execute(
@@ -11,7 +30,6 @@ def recover_accepted_execute(
     run_id,
     journal,
     save,
-    terminal,
     restore,
     verify,
     timeout=300,
@@ -22,17 +40,8 @@ def recover_accepted_execute(
     try:
         while run_id is None and clock() < deadline:
             try:
-                candidates = [
-                    item["id"]
-                    for item in client.listing(scenario_id + "/runs" + query)
-                    if item["id"] not in previous
-                ]
-                if len(candidates) > 1:
-                    raise RuntimeError("Multiple new Runs found; refusing ambiguous restoration")
-                if candidates:
-                    run_id = candidates[0]
-                    if not run_id.lower().startswith((scenario_id + "/runs/").lower()):
-                        raise ValueError("Discovered Run is outside the approved Scenario")
+                run_id = discover_new_run(scenario_id, client.listing(scenario_id + "/runs" + query), previous)
+                if run_id is not None:
                     journal["run_id"] = run_id
             except Exception as error:
                 journal.setdefault("recovery_errors", []).append(
@@ -45,7 +54,7 @@ def recover_accepted_execute(
         if run_id is None:
             raise TimeoutError("Accepted Execute did not expose its Run before the recovery deadline")
 
-        wait_for_terminal_run(client, run_id + query, journal, save, terminal, deadline, clock, sleep)
+        wait_for_terminal_run(client, run_id + query, journal, save, WORKSPACE_TERMINAL, deadline, clock, sleep)
 
         restore(clock() + timeout)
         verify(clock() + timeout)

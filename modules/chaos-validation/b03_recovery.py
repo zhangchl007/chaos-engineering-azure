@@ -1,5 +1,7 @@
 import time
 
+from run_native_case import wait_for_terminal_run
+
 
 def recover_accepted_execute(
     client,
@@ -43,26 +45,7 @@ def recover_accepted_execute(
         if run_id is None:
             raise TimeoutError("Accepted Execute did not expose its Run before the recovery deadline")
 
-        terminal_status = None
-        while clock() < deadline:
-            try:
-                journal["run"] = client.get(run_id + query)
-                terminal_status = journal["run"]["properties"]["status"]
-            except Exception as error:
-                journal.setdefault("recovery_errors", []).append(
-                    {"phase": "observe_run", "error": type(error).__name__, "message": str(error)}
-                )
-            try:
-                save()
-            except Exception as error:
-                journal.setdefault("journal_errors", []).append(
-                    {"phase": "recovery_observation", "error": type(error).__name__, "message": str(error)}
-                )
-            if terminal_status in terminal:
-                break
-            sleep(5)
-        if terminal_status not in terminal:
-            raise TimeoutError("Existing Run did not reach terminal state; no baseline restoration attempted")
+        wait_for_terminal_run(client, run_id + query, journal, save, terminal, deadline, clock, sleep)
 
         restore(clock() + timeout)
         verify(clock() + timeout)

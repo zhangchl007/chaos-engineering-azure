@@ -1,10 +1,12 @@
 import argparse
 from datetime import datetime, timezone
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -14,6 +16,7 @@ from urllib.error import HTTPError, URLError
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[2] / "local-state/dev/chaos-testing"
 API = "?api-version=2026-08-01-preview"
 TERMINAL = {"Succeeded", "Failed", "Canceled"}
+RETRYABLE_MANAGEMENT_STATUS = {429, 500, 502, 503, 504}
 CASES = {
     "b01-servicebus-send-disabled": ("B-01", "service_bus", "queues", "SendDisabled", True),
     "b02-servicebus-receive-disabled": ("B-02", "service_bus", "queues", "ReceiveDisabled", True),
@@ -110,7 +113,7 @@ class Client:
                         raise ValueError("Oversized management response")
                     return response.status, dict(response.headers), json.loads(raw) if raw else None
             except (HTTPError, URLError, TimeoutError) as error:
-                retryable = not isinstance(error, HTTPError) or error.code in {429, 500, 502, 503, 504}
+                retryable = not isinstance(error, HTTPError) or error.code in RETRYABLE_MANAGEMENT_STATUS
                 if method != "GET" or not retryable or attempt == 2:
                     raise
                 print("Transient management GET failure; bounded read-only retry",
@@ -154,6 +157,36 @@ class Client:
                          if x["resourceType"].lower() == resource_type.lower())
             self.versions[key] = next(x for x in entry["apiVersions"] if "preview" not in x.lower())
         return self.get(resource_id + "?api-version=" + self.versions[key])
+
+
+def save_observation(record, save, phase):
+    try:
+        save()
+    except OSError as error:
+        record.setdefault("journal_errors", []).append({"phase": phase, "error": type(error).__name__})
+        print(f"{phase}: journal write failed; continuing Run observation ({type(error).__name__})",
+              file=sys.stderr, flush=True)
+
+
+def wait_for_terminal_run(client, run_url, record, save, terminal, deadline,
+                          clock=time.monotonic, sleep=time.sleep):
+    while clock() < deadline:
+        try:
+            run = client.get(run_url)
+        except (OSError, HTTPException) as error:
+            if isinstance(error, HTTPError) and error.code not in RETRYABLE_MANAGEMENT_STATUS | {404}:
+                raise
+            record.setdefault("recovery_errors", []).append({"phase": "observe_run", "error": type(error).__name__})
+            print(f"Run read failed; retrying observation ({type(error).__name__})", file=sys.stderr, flush=True)
+        else:
+            record["run"] = run
+            save_observation(record, save, "run_observation")
+            if run["properties"]["status"] in terminal:
+                return run
+        delay = min(5, deadline - clock())
+        if delay > 0:
+            sleep(delay)
+    raise TimeoutError("Existing Run did not reach terminal status before the deadline; never replay Execute")
 
 
 def check_binding(client, variables, workspace, case):

@@ -95,6 +95,8 @@ for index, label in enumerate(("topic", "subscription")):
     cfg = c.get(cid + q)["properties"]
     assert cfg == matrix[name]["binding"] and cfg["resourceTargeting"]["include"]["resources"] == [namespace]
     action, = c.get(sid + q)["properties"]["actions"]
+    if action.get("duration") != "PT1M":
+        raise ValueError("B-03 live action must have the approved one-minute duration")
     expected = {"topics": json.dumps([topic])} if index == 0 else {
         "topic": topic, "subscriptions": json.dumps([subscription]),
     }

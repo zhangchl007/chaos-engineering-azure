@@ -1,15 +1,11 @@
-import unittest
-import importlib.util
 from pathlib import Path
 import sys
+import unittest
 
 
-DIRECTORY = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("b03_recovery", DIRECTORY / "b03_recovery.py")
-b03_recovery = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = b03_recovery
-spec.loader.exec_module(b03_recovery)
-recover_accepted_execute = b03_recovery.recover_accepted_execute
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from b03_recovery import recover_accepted_execute
 
 
 class Clock:

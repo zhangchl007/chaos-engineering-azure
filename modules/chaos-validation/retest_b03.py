@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from b03_recovery import recover_accepted_execute
 from run_native_case import Client, DEFAULT_CONFIG_DIR, TERMINAL, az, create_journal, load_inputs, utc
 
 os.umask(0o077)
@@ -54,6 +55,39 @@ def state(resource):
     return c.get(resource + sb)["properties"]["status"]
 
 
+def restore_active(index, target, deadline):
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            actual = state(target)
+            if actual == "Active":
+                return actual
+            if actual != "Disabled":
+                raise RuntimeError(f"{target} has unexpected status {actual!r}")
+            command = ["servicebus", "topic"] + (["subscription"] if index else [])
+            command += ["update", *sa, "-g", rg, "--namespace-name", ns_name, "--status", "Active"]
+            command += ["--topic-name", topic, "--name", subscription] if index else ["--name", topic]
+            az(command)
+        except Exception as error:
+            last_error = error
+        time.sleep(5)
+    raise TimeoutError(f"{target} was not verified Active after terminal-run recovery") from last_error
+
+
+def verify_active(resources, deadline):
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            statuses = {resource: state(resource) for resource in resources}
+            if all(value == "Active" for value in statuses.values()):
+                return statuses
+            last_error = RuntimeError(f"Baseline controls are not Active after recovery: {statuses}")
+        except Exception as error:
+            last_error = error
+        time.sleep(5)
+    raise TimeoutError("The restored entity and baseline controls were not verified Active") from last_error
+
+
 for index, label in enumerate(("topic", "subscription")):
     name = f"b03-servicebus-{label}-disabled"
     sid = w + "/scenarios/" + name
@@ -88,46 +122,69 @@ for index, label in enumerate(("topic", "subscription")):
         tmp.write_text(json.dumps(journal, indent=2))
         os.replace(tmp, path)
 
-    status, headers, body = c.request(cid + "/execute" + q, "POST")
-    journal["execute_response"] = {"status": status, "headers": headers, "body": body}
-    save()
-    assert status == 202
-    print(name, "Execute accepted", flush=True)
-    end = time.monotonic() + 300
     run_id = None
-    while time.monotonic() < end:
-        journal["samples"].append([utc(), state(target)])
-        if run_id is None:
-            new = [x["id"] for x in c.listing(sid + "/runs" + q) if x["id"] not in previous]
-            assert len(new) <= 1
-            if new:
-                run_id, = new
-                assert run_id.lower().startswith((sid + "/runs/").lower())
-                journal["run_id"] = run_id
-        if run_id:
-            journal["run"] = c.get(run_id + q)
+    baseline_restored = False
+    execute_may_be_accepted = True
+    try:
+        status, headers, body = c.request(cid + "/execute" + q, "POST")
+        execute_may_be_accepted = status == 202
+        journal["execute_response"] = {"status": status, "headers": headers, "body": body}
         save()
-        if run_id and journal["run"]["properties"]["status"] in TERMINAL:
-            break
-        time.sleep(5)
-    else:
-        raise TimeoutError("Observe the existing Run to terminal before restoration; never replay Execute")
-    actual = state(target)
-    journal["samples"].append([utc(), actual])
-    save()
-    if actual == "Disabled":
-        command = ["servicebus", "topic"] + (["subscription"] if index else [])
-        command += ["update", *sa, "-g", rg, "--namespace-name", ns_name, "--status", "Active"]
-        command += ["--topic-name", topic, "--name", subscription] if index else ["--name", topic]
-        az(command)
-    assert all(state(r) == "Active" for r in entities + controls)
-    journal["restored"] = True
-    save()
-    run = journal["run"]["properties"]
-    summary, = run["scenarioRunSummary"]
-    assert run["status"] == summary["state"] == "Succeeded"
-    assert {x["id"].lower() for x in summary["resources"]} == {namespace.lower()}
-    assert any(s == "Disabled" for _, s in journal["samples"])
-    journal["complete"] = True
-    save()
-    print(name, "Active -> Disabled -> Active; original controls Active", flush=True)
+        assert status == 202
+        print(name, "Execute accepted", flush=True)
+        end = time.monotonic() + 300
+        while time.monotonic() < end:
+            journal["samples"].append([utc(), state(target)])
+            if run_id is None:
+                new = [x["id"] for x in c.listing(sid + "/runs" + q) if x["id"] not in previous]
+                assert len(new) <= 1
+                if new:
+                    run_id, = new
+                    assert run_id.lower().startswith((sid + "/runs/").lower())
+                    journal["run_id"] = run_id
+            if run_id:
+                journal["run"] = c.get(run_id + q)
+            save()
+            if run_id and journal["run"]["properties"]["status"] in TERMINAL:
+                break
+            time.sleep(5)
+        else:
+            raise TimeoutError("Observe the existing Run to terminal before restoration; never replay Execute")
+        actual = state(target)
+        journal["samples"].append([utc(), actual])
+        save()
+        restore_active(index, target, time.monotonic() + 300)
+        assert all(state(r) == "Active" for r in entities + controls)
+        baseline_restored = True
+        journal["restored"] = True
+        save()
+        run = journal["run"]["properties"]
+        summary, = run["scenarioRunSummary"]
+        assert run["status"] == summary["state"] == "Succeeded"
+        assert {x["id"].lower() for x in summary["resources"]} == {namespace.lower()}
+        assert any(s == "Disabled" for _, s in journal["samples"])
+        journal["complete"] = True
+        save()
+        print(name, "Active -> Disabled -> Active; original controls Active", flush=True)
+    finally:
+        if execute_may_be_accepted and not baseline_restored:
+            run_id = recover_accepted_execute(
+                c,
+                sid,
+                q,
+                previous,
+                run_id,
+                journal,
+                save,
+                TERMINAL,
+                lambda deadline: restore_active(index, target, deadline),
+                lambda deadline: verify_active(entities + controls, deadline),
+            )
+            baseline_restored = True
+            journal["recovery_verified"] = utc()
+            try:
+                save()
+            except Exception as error:
+                journal.setdefault("journal_errors", []).append(
+                    {"phase": "recovery_verified", "error": type(error).__name__, "message": str(error)}
+                )
